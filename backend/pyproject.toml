@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "aleph-backend"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "pydantic>=2.9,<3", "numpy>=2,<3", "sounddevice>=0.5,<1", "soundfile>=0.13,<1", "faster-whisper>=1.1,<2", "av>=11,<19", "psutil>=6,<8"]
+[project.optional-dependencies]
+speakers = ["pyannote.audio>=4,<5"]
+test = ["pytest>=8,<10", "httpx>=0.27,<1"]
+[tool.setuptools.packages.find]
+include = ["aleph_backend*"]
+[tool.pytest.ini_options]
+testpaths = ["tests", "../tests/integration"]

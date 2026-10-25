@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "search_result",
+  "type": "object",
+  "required": [
+    "id",
+    "meeting_id",
+    "chunk_number",
+    "start_sec",
+    "end_sec",
+    "transcript",
+    "title"
+  ],
+  "properties": {
+    "id": {
+      "type": "integer"
+    },
+    "meeting_id": {
+      "type": "string"
+    },
+    "chunk_number": {
+      "type": "integer"
+    },
+    "start_sec": {
+      "type": "number"
+    },
+    "end_sec": {
+      "type": "number"
+    },
+    "transcript": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "speaker": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

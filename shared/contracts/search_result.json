@@ -1,0 +1,10 @@
+{
+  "id": 1,
+  "meeting_id": "meeting_1",
+  "chunk_number": 0,
+  "start_sec": 0.0,
+  "end_sec": 3.5,
+  "transcript": "שלום לכולם",
+  "title": "Architecture Review",
+  "speaker": "Speaker #1"
+}
