@@ -3,6 +3,10 @@ import SwiftUI
 
 /// Non-interactive unit checks: no window, keyboard events, or real meetings.
 @MainActor func runTitleEditorBindingChecks() throws {
+    let native = FocusedTitleField()
+    native.font = .systemFont(ofSize:28,weight:.semibold)
+    try check(native.intrinsicContentSize.height >= ceil(native.font!.ascender-native.font!.descender+native.font!.leading)+14,
+              "Large title text must have room for ascenders, descenders and bezel padding")
     var draft = "Original"
     var commits = 0
     var cancellations = 0

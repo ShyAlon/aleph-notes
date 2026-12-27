@@ -76,3 +76,39 @@ def test_legacy_pending_cosmetic_does_not_block_new_review(tmp_path):
         add_review(s,id,[('hello','hello.',0,0,'pending')])
         assert c.get('/meeting/'+id+'/review').json()['proposals']==[]
         assert c.post('/meeting/'+id+'/review',json={}).status_code==202
+
+
+def test_review_pieces_bound_input_and_merge_to_original_passage():
+    from aleph_backend.review.service import pieces,batches,assemble,compact_context
+    text=('ישמעו כל הידים והמומחים  '*90)+'סוף'
+    row=dict(id=42,transcript=text,start_sec=1,end_sec=30)
+    units=pieces([row]);parts=batches(units)
+    assert len(units)>1 and all(len(u['transcript'])<=700 for u in units)
+    assert all(len(p)<=4 and sum(len(u['transcript']) for u in p)<=1000 for p in parts)
+    assert len({u['id'] for u in units})==len(units)
+    assert all(u['id']<0 and u['_source_id']==42 for u in units)
+    edits={42:[dict(left=u['_left'],right=u['_right'],text=u['transcript'].replace('הידים','העדים'),reason='word error',uncertain=False) for u in units]}
+    result=assemble([row],edits)
+    assert len(result)==1 and result[0]['segment_id']==42
+    assert result[0]['original']==text
+    assert result[0]['proposed']==text.replace('הידים','העדים')
+    context=compact_context(dict(domains=['Legal'],languages=['Hebrew'],entities=[dict(value='א'*80,kind='term')]*100,vocabulary=['ב'*80]*100))
+    import json
+    assert len(json.dumps(context,ensure_ascii=False))<=900
+
+
+def test_long_passage_review_does_not_drop_or_duplicate_text(tmp_path):
+    class SmallSections(Engine):
+        def correct(self,rows,context,neighbors):
+            return [dict(segment_id=r['id'],proposed=r['text'].replace('הידים','העדים'),reason='word error',uncertain=False) for r in rows]
+    text='ישמעו כל הידים והמומחים  '*100
+    with TestClient(create_app(Config(data_dir=tmp_path),Capture,Transcriber(),review_engine=SmallSections())) as c:
+        id=ready(c,text)
+        assert c.post('/meeting/'+id+'/review',json={}).status_code==202
+        wait(lambda:c.get('/meeting/'+id+'/review').json()['state']=='ready')
+        job=c.get('/meeting/'+id+'/review').json()
+        assert len(job['proposals'])==1
+        assert job['proposals'][0]['proposed']==text.replace('הידים','העדים')
+        assert c.post('/meeting/'+id+'/review/accept-all',json={}).status_code==200
+        segment=c.get('/meeting/'+id).json()['segments'][0]
+        assert segment['transcript']==text.replace('הידים','העדים') and segment['original_transcript']==text

@@ -31,6 +31,9 @@ case "$*" in
 esac
 ''')
     python.chmod(0o755)
+    ocr=scripts/'setup-ocr.sh'
+    ocr.write_text('#!/bin/bash\necho ocr-checked >> "$SETUP_TEST_LOG"\n')
+    ocr.chmod(0o755)
     run=scripts/'run-dev.sh'
     run.write_text('#!/bin/bash\necho "launched $ALEPH_LOG_LEVEL $ALEPH_LOCAL_MODEL_ONLY" >> "$SETUP_TEST_LOG"\n')
     run.chmod(0o755)
@@ -97,3 +100,21 @@ def test_dev_launcher_does_not_open_app_if_backend_fails(tmp_path):
     assert result.returncode==1
     assert 'Backend exited during startup' in result.stderr
     assert not (tmp_path/'calls').exists()
+
+
+def test_bilingual_ocr_setup_reuses_installed_binary_and_language_data(tmp_path):
+    scripts=tmp_path/'scripts';scripts.mkdir()
+    shutil.copy(ROOT/'scripts/setup-ocr.sh',scripts)
+    tools=tmp_path/'bin';tools.mkdir()
+    tess=tools/'tesseract';tess.write_text('#!/bin/bash\nprintf "eng\\nheb\\n"\n');tess.chmod(0o755)
+    curl=tools/'curl';curl.write_text('''#!/bin/bash
+printf 'download\\n' >> "$SETUP_TEST_LOG"
+while [[ $# -gt 0 ]]; do
+    if [[ "$1" == --output ]]; then shift; printf data > "$1"; exit 0; fi
+    shift
+done
+exit 1
+''');curl.chmod(0o755)
+    env=dict(os.environ,PATH=str(tools)+':'+os.environ['PATH'],ALEPH_TESSERACT=str(tess),SETUP_TEST_LOG=str(tmp_path/'calls'))
+    for _ in range(2):subprocess.run(['/bin/bash',str(scripts/'setup-ocr.sh')],env=env,capture_output=True,check=True)
+    assert (tmp_path/'calls').read_text().splitlines()==['download']*3  # Hebrew, English, license; each fetched only once.

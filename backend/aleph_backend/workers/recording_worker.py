@@ -1,3 +1,4 @@
+from ..monitoring.audit import audited, emit
 import logging
 from queue import Queue, Full, Empty
 from threading import Thread
@@ -20,6 +21,7 @@ class RecordingWorker:
     def receive(self, data):
         try: self.queue.put_nowait(data)
         except Full: self.error = 'Audio queue overflow; recording contains a gap. Stop recording.'
+    @audited('recording.encode_write', lambda self, samples: {'meeting_id':self.meeting_id,'chunk_number':self.number,'audio_seconds':len(samples)/16000})
     def write(self, samples):
         if not len(samples): return
         folder = self.directory / self.meeting_id
@@ -34,13 +36,15 @@ class RecordingWorker:
             temporary.replace(path)
             file_bytes = path.stat().st_size
             with self.db.connect() as db:
-                db.execute("INSERT INTO chunks(meeting_id,chunk_number,start_sec,duration,path) VALUES(?,?,?,?,?)",
-                    (self.meeting_id,self.number,self.offset,duration,str(path)))
+                live=db.execute('SELECT live_speakers FROM meetings WHERE id=?',(self.meeting_id,)).fetchone()
+                db.execute("INSERT INTO chunks(meeting_id,chunk_number,start_sec,duration,path,live_speaker_status) VALUES(?,?,?,?,?,?)",
+                    (self.meeting_id,self.number,self.offset,duration,str(path),'pending' if live and live['live_speakers'] else 'disabled'))
         except Exception:
             for leftover in (temporary, path):
                 try: leftover.unlink(missing_ok=True)
                 except OSError: logger.exception('audio.partial_cleanup_failed')
             raise
+        emit('audit.recording_queue', meeting_id=self.meeting_id, queue_depth=self.queue.qsize(), chunk_number=self.number, file_bytes=file_bytes, format=extension)
         logger.info('audio.chunk_written', extra={'context': {'meeting_id': self.meeting_id, 'chunk_number': self.number, 'start_sec': self.offset, 'duration_seconds': duration, 'queue_depth': self.queue.qsize(), 'format': extension, 'file_bytes': file_bytes}})
         self.number += 1
         self.offset += duration

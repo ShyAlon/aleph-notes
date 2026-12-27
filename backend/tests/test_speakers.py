@@ -79,10 +79,12 @@ def test_optional_setup_and_retry_preserve_transcript(tmp_path):
         def diarize(self,chunks): raise RuntimeError('model unavailable')
     with TestClient(create_app(Config(data_dir=tmp_path),Capture,Transcriber(),Failing())) as client:
         assert client.get('/settings').json()['speaker_model_available']
-        assert client.put('/settings',json={'speaker_labels':True}).status_code==200
+        assert client.put('/settings',json={'speaker_labels':True,'clean_fragments':False}).status_code==200
         id=client.post('/start',json={}).json()['id']
-        assert client.get('/meeting/'+id).json()['diarization_status']=='pending'
+        assert client.get('/meeting/'+id).json()['diarization_status']=='disabled'
         client.post('/stop')
+        client.post('/meeting/'+id+'/process')
+        client.post('/meeting/'+id+'/process?stage=speakers')
         wait(lambda: client.get('/meeting/'+id).json()['diarization_status']=='failed')
         result=client.get('/meeting/'+id).json()
         assert result['segments'] and result['diarization_error']=='model unavailable'
@@ -102,7 +104,7 @@ def test_missing_model_returns_setup_error(tmp_path):
         assert client.get('/settings').json()['speaker_labels']
         id=client.post('/start',json={}).json()['id']
         assert client.get('/meeting/'+id).json()['diarization_status']=='disabled'
-        assert 'without speaker labels' in client.get('/health').json()['recording_error']
+        assert client.get('/health').json()['recording_error'] is None  # no model is needed merely to record
 
 
 def test_delete_during_speaker_inference_cannot_restore_meeting(tmp_path):
@@ -115,6 +117,8 @@ def test_delete_during_speaker_inference_cannot_restore_meeting(tmp_path):
         try:
             client.put('/settings',json={'speaker_labels':True})
             id=client.post('/start',json={}).json()['id'];client.post('/stop')
+            client.post('/meeting/'+id+'/process')
+            client.post('/meeting/'+id+'/process?stage=speakers')
             assert entered.wait(5)
             assert client.delete('/meeting/'+id).status_code==204
         finally: release.set()
@@ -136,7 +140,7 @@ def test_local_adapter_preserves_timeline_and_reads_annotation(tmp_path):
     annotation=core.Annotation()
     annotation[core.Segment(0,.1)]='A'
     annotation[core.Segment(1,1.1)]='B'
-    def pipeline(audio):
+    def pipeline(audio,hook=None):
         assert audio['sample_rate']==16000
         waveform=audio['waveform']
         assert tuple(waveform.shape)==(1,17600)
@@ -170,7 +174,7 @@ def test_speaker_labels_default_on_for_new_settings(tmp_path):
     with TestClient(create_app(Config(data_dir=tmp_path),Capture,Transcriber(),Diarizer())) as client:
         assert client.get('/settings').json()['speaker_labels'] is True
         id=client.post('/start',json={}).json()['id']
-        assert client.get('/meeting/'+id).json()['diarization_status']=='pending'
+        assert client.get('/meeting/'+id).json()['diarization_status']=='disabled'
 
 
 def test_saved_speaker_opt_out_is_preserved(tmp_path):
@@ -185,3 +189,24 @@ def test_partial_download_is_not_advertised_as_ready(tmp_path):
     from aleph_backend.diarization.pipeline import LocalDiarizer
     (tmp_path/'config.yaml').write_text('pipeline: incomplete')
     assert not LocalDiarizer(tmp_path).available()
+
+
+def test_speaker_resume_reuses_durable_turns(tmp_path,monkeypatch):
+    db=Database(tmp_path/'notes.sqlite3');repo=MeetingRepository(db);segments=SegmentRepository(db)
+    meeting=repo.create('resume',speaker_labels=True)
+    recording=RecordingWorker(db,tmp_path/'audio',meeting['id'],30)
+    recording.start();recording.receive(np.zeros(1600,dtype=np.float32));recording.stop()
+    worker=TranscriptionWorker(db,segments,Transcriber(),diarizer=Diarizer())
+    worker.process(db.all('SELECT * FROM chunks')[0]);repo.end(meeting['id'])
+    with monkeypatch.context() as patch:
+        def interrupted(*args):raise RuntimeError('alignment interrupted')
+        patch.setattr('aleph_backend.workers.transcription_worker.label_segments',interrupted)
+        worker.label_meeting(repo.get(meeting['id']))
+    assert db.all('SELECT * FROM diarization_checkpoints')
+    class MustNotRun(Diarizer):
+        def diarize(self,chunks):raise AssertionError('completed inference repeated')
+    resumed=TranscriptionWorker(db,segments,Transcriber(),diarizer=MustNotRun())
+    resumed.label_meeting(repo.get(meeting['id']))
+    assert repo.get(meeting['id'])['diarization_status']=='done'
+    assert len(segments.list(meeting['id']))==2
+    assert not db.all('SELECT * FROM diarization_checkpoints')

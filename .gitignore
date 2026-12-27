@@ -9,3 +9,6 @@ __pycache__/
 *.wav
 dist/
 *.egg-info/Archive.zip
+
+# Private transcription comparison audio and text
+comparisons/

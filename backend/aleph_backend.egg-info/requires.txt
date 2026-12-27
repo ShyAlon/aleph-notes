@@ -1,0 +1,16 @@
+fastapi<1,>=0.115
+uvicorn<1,>=0.30
+pydantic<3,>=2.9
+numpy<3,>=2
+sounddevice<1,>=0.5
+soundfile<1,>=0.13
+faster-whisper<2,>=1.1
+av<19,>=11
+psutil<8,>=6
+
+[speakers]
+pyannote.audio<5,>=4
+
+[test]
+pytest<10,>=8
+httpx<1,>=0.27

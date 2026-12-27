@@ -95,7 +95,9 @@ def test_retention_cleanup_and_audio_review_protection(tmp_path):
         id=c.post('/start',json={}).json()['id']
         assert c.post('/meeting/'+id+'/audio/cleanup',json={}).status_code==409
         c.post('/stop')
+        c.post('/meeting/'+id+'/process')
         wait(lambda:bool(c.get('/meeting/'+id).json()['segments']))
+        wait(lambda:all(j['state']=='done' for j in c.get('/processing/queue').json()))
         assert list((tmp_path/'audio'/id).glob('*.flac'))
         before=c.get('/audio/storage').json()
         assert before['total_bytes']>0 and before['reclaimable_bytes']>0
@@ -134,8 +136,9 @@ def test_audio_recheck_phase_and_hypothesis_are_saved_without_applying(tmp_path)
     with TestClient(create_app(Config(data_dir=tmp_path),Capture,AudioTranscriber(),review_engine=Uncertain())) as c:
         s=c.app.state.service
         c.put('/settings',json={'speaker_labels':False,'retain_audio_for_debug':True})
-        id=c.post('/start',json={}).json()['id'];c.post('/stop')
+        id=c.post('/start',json={}).json()['id'];c.post('/stop');c.post('/meeting/'+id+'/process')
         wait(lambda:bool(c.get('/meeting/'+id).json()['segments']))
+        wait(lambda:all(j['state']=='done' for j in c.get('/processing/queue').json()))
         phases=[]
         progress=s.reviewer.progress
         def record(job,phase,done,total,message):
@@ -149,14 +152,16 @@ def test_audio_recheck_phase_and_hypothesis_are_saved_without_applying(tmp_path)
         assert job['proposals'][0]['decision']=='pending'
 
 
-def test_interrupted_review_is_recoverable_on_restart(tmp_path):
+def test_interrupted_review_is_recoverable_on_restart(tmp_path,monkeypatch):
     from aleph_backend.storage.database import Database
     from aleph_backend.storage.meeting_repo import MeetingRepository
+    monkeypatch.setattr('aleph_backend.workers.transcription_worker.TranscriptionWorker.start',lambda self:None)
+    monkeypatch.setattr('aleph_backend.workers.transcription_worker.TranscriptionWorker.stop',lambda self:None)
     db=Database(tmp_path/'notes.sqlite3');m=MeetingRepository(db).create('Interrupted');MeetingRepository(db).end(m['id'])
     with db.connect() as sql:sql.execute("INSERT INTO review_jobs(id,meeting_id,state,phase,message) VALUES('interrupted',?,'running','correction','old')",(m['id'],))
     with TestClient(create_app(Config(data_dir=tmp_path),Capture,Transcriber(),review_engine=Engine())) as c:
         job=c.get('/meeting/'+m['id']+'/review').json()
-        assert job['state']=='failed' and 'interrupted' in job['message']
+        assert job['state']=='queued' and 'interrupted' in job['message']
 
 
 def test_review_requires_final_transcript_and_local_model(tmp_path):
@@ -167,3 +172,28 @@ def test_review_requires_final_transcript_and_local_model(tmp_path):
         assert c.post('/meeting/'+id+'/review',json={}).status_code==503
         active=c.post('/start',json={}).json()['id']
         assert c.post('/meeting/'+active+'/review',json={}).status_code==409
+
+
+def test_review_resume_skips_completed_calls(tmp_path):
+    from aleph_backend.storage.database import Database
+    from aleph_backend.storage.meeting_repo import MeetingRepository
+    from aleph_backend.storage.segment_repo import SegmentRepository
+    db=Database(tmp_path/'resume.sqlite3');repo=MeetingRepository(db)
+    meeting=repo.create('Resume');repo.end(meeting['id'])
+    with db.connect() as sql:
+        for i in range(3):sql.execute('INSERT INTO segments(meeting_id,chunk_number,start_sec,end_sec,transcript) VALUES(?,?,?,?,?)',(meeting['id'],i,i*3,i*3+3,'הידים '*100))
+    class Interrupted(Engine):
+        contexts=0;corrections=0;interrupt=True
+        def context(self,rows):self.contexts+=1;return super().context(rows)
+        def correct(self,rows,context,neighbors):
+            self.corrections+=1
+            if self.corrections==2 and self.interrupt:raise RuntimeError('interrupted')
+            return super().correct(rows,context,neighbors)
+    engine=Interrupted();service=ReviewService(db,SegmentRepository(db),engine)
+    service.start(meeting['id']);service.run_next()
+    assert service.status(meeting['id'])['state']=='failed'
+    contexts=engine.contexts;engine.interrupt=False
+    service=ReviewService(db,SegmentRepository(db),engine)
+    service.start(meeting['id']);service.run_next()
+    assert service.status(meeting['id'])['state']=='ready'
+    assert engine.contexts==contexts and engine.corrections==4

@@ -37,12 +37,14 @@ def test_lifecycle(tmp_path):
         assert c.put('/settings',json={}).status_code==409
         assert c.get('/health').json()['active_meeting_id']==id
         assert c.post('/stop').json()['end_time']
+        assert not c.get('/meeting/'+id).json()['segments']
+        assert c.post('/meeting/'+id+'/process').status_code==202
         wait(lambda: c.get('/meeting/'+id).json()['segments'])
         assert c.get('/search',params={'q':'שלום'}).json()[0]['meeting_id']==id
         assert c.get('/search',params={'q':'HELLO'}).json()
         assert c.get('/search',params={'q':"' OR 1=1 --"}).json()==[]
         assert c.get('/meeting/missing').status_code==404
-        wait(lambda: not list((tmp_path/'audio').rglob('*.wav')))
+        assert list((tmp_path/'audio').rglob('*.flac'))  # retained for explicit reruns
     with TestClient(create_app(Config(data_dir=tmp_path),Capture,Transcriber())) as c:
         assert c.get('/settings').json()['chunk_seconds']==5
         assert len(c.get('/meetings').json())==1
@@ -102,3 +104,16 @@ def test_resume_persisted_queue_and_offsets(tmp_path):
         chunk=db.all('SELECT * FROM chunks ORDER BY chunk_number')[1]
         SegmentRepository(db).complete(chunk,[(0,.1,'שלום hello')])
         assert len(SegmentRepository(db).list(id))==2
+
+
+def test_two_minute_chunk_and_partial_tail_are_saved_without_audio_loss(tmp_path):
+    from aleph_backend.models.settings import Settings
+    assert Settings().chunk_seconds==120
+    assert Settings(chunk_seconds=120).chunk_seconds==120
+    db=Database(tmp_path/'notes.sqlite3');id=MeetingRepository(db).create('two-minute')['id']
+    recorder=RecordingWorker(db,tmp_path/'audio',id,120,compressed=True)
+    recorder.start();recorder.receive(np.zeros(130*16000,dtype=np.float32));recorder.stop()
+    chunks=db.all('SELECT * FROM chunks ORDER BY chunk_number')
+    assert [(r['start_sec'],r['duration']) for r in chunks]==[(0,120),(120,10)]
+    assert sum(sf.info(r['path']).frames for r in chunks)==130*16000
+    with pytest.raises(ValueError):Settings(chunk_seconds=121)

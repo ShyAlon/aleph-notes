@@ -24,6 +24,8 @@ struct TitleTextField: NSViewRepresentable {
         field.isEditable = enabled
         field.delegate = context.coordinator
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
         field.setAccessibilityLabel("Meeting title")
         field.setAccessibilityIdentifier("meeting-title-editor")
         return field
@@ -34,6 +36,9 @@ struct TitleTextField: NSViewRepresentable {
         if field.currentEditor() == nil && field.stringValue != text {
             field.stringValue = text
         }
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: FocusedTitleField, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? nsView.intrinsicContentSize.width, height: nsView.intrinsicContentSize.height)
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -60,6 +65,12 @@ struct TitleTextField: NSViewRepresentable {
 
 final class FocusedTitleField: NSTextField {
     private var requestedFocus = false
+    override var intrinsicContentSize: NSSize {
+        var size = super.intrinsicContentSize
+        let font = font ?? .systemFont(ofSize:28,weight:.semibold)
+        size.height = max(48,ceil(font.ascender-font.descender+font.leading)+14)
+        return size
+    }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil, !requestedFocus else { return }

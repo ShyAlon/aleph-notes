@@ -67,6 +67,7 @@ def test_delete_while_inference_is_running(tmp_path):
         try:
             id=client.post('/start',json={}).json()['id']
             client.post('/stop')
+            client.post('/meeting/'+id+'/process')
             assert entered.wait(5)
             assert client.delete('/meeting/'+id).status_code==204
         finally: release.set()
@@ -85,3 +86,27 @@ def test_audio_delete_failure_keeps_meeting_and_reports_error(tmp_path,monkeypat
         monkeypatch.setattr('aleph_backend.main.shutil.rmtree',denied)
         assert client.delete('/meeting/'+id).status_code==503
         assert client.get('/meeting/'+id).status_code==200
+
+
+def test_recording_notes_persist_and_update_analysis_context(tmp_path):
+    config=Config(data_dir=tmp_path)
+    with TestClient(create_app(config,Capture,Transcriber())) as client:
+        id=client.post('/start',json={'title':'Notes'}).json()['id']
+        service=client.app.state.service
+        before=service.materials.context(id)
+        notes='Speaker: Miriam\nDiscussing nucleation and CdSe.'
+        response=client.patch(f'/meeting/{id}/notes',json={'notes':notes})
+        assert response.status_code==200
+        assert response.json()['notes']==notes
+        context=service.materials.context(id)
+        assert context['notes']==notes and context['has_custom_terms']
+        assert context['fingerprint']!=before['fingerprint']
+        assert 'nucleation' in context['terms']
+        assert 'Miriam' in service.context_for_audio(tmp_path/id/'000.flac')['prompt']
+        assert client.patch(f'/meeting/{id}/notes',json={'notes':'x'*20001}).status_code==422
+        assert client.patch('/meeting/missing/notes',json={'notes':'test'}).status_code==404
+        client.post('/stop')
+    with TestClient(create_app(config,Capture,Transcriber())) as client:
+        assert client.app.state.service.meetings.get(id)['notes']==notes
+        assert client.patch(f'/meeting/{id}/notes',json={'notes':''}).json()['notes']==''
+        assert not client.app.state.service.materials.context(id)['has_custom_terms']

@@ -33,20 +33,38 @@ def dependencies(speakers=False):
     if missing: raise RuntimeError('Missing or incompatible: ' + ', '.join(missing))
 
 
-def whisper_path():
+def whisper_path(model=None):
     from aleph_backend.config.config import Config
     from faster_whisper.utils import download_model
-    model = Config().model
+    model = model or Config().model
     if Path(model).expanduser().is_dir(): return Path(model).expanduser()
     return Path(download_model(model, local_files_only=True))
 
 
-def check_whisper():
-    path = whisper_path()
+def check_whisper_model(model):
+    path = whisper_path(model)
     for name in ('model.bin', 'config.json', 'tokenizer.json'):
         file = path/name
         if not file.is_file() or file.stat().st_size == 0:
             raise RuntimeError(f'Incomplete Whisper model: missing {name}')
+
+
+def required_whisper_models():
+    from aleph_backend.config.config import Config
+    from aleph_backend.models.settings import Settings
+    from aleph_backend.transcription.accurate import HEBREW_MODEL,HEBREW_LARGE_MODEL
+    config=Config()
+    path=config.data_dir/'settings.json'
+    settings=Settings.model_validate(json.loads(path.read_text()) if path.exists() else {})
+    models=[config.model]
+    if config.model=='large-v3-turbo':
+        selected={'hebrew':HEBREW_MODEL,'hebrew_large':HEBREW_LARGE_MODEL}.get(settings.transcription_model)
+        if selected:models.append(selected)
+    return models
+
+
+def check_whisper():
+    for model in required_whisper_models():check_whisper_model(model)
 
 
 def runtime_versions():
@@ -110,11 +128,12 @@ def main():
         elif args.check == 'download-whisper':
             from aleph_backend.config.config import Config
             from faster_whisper.utils import download_model
-            model = Config().model
-            if Path(model).expanduser().is_dir(): check_whisper()
-            else:
-                download_model(model)
-                check_whisper()
+            for model in required_whisper_models():
+                try:check_whisper_model(model)
+                except Exception:
+                    if Path(model).expanduser().is_dir():raise
+                    download_model(model)
+                    check_whisper_model(model)
         else: backend_ready()
     except Exception as exc:
         print(str(exc), file=sys.stderr)

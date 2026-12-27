@@ -20,6 +20,8 @@ func run(_ path: String, _ arguments: [String]) throws -> Data {
 @main struct TranscriptChecks {
     @MainActor static func main() throws {
         try runTitleEditorBindingChecks()
+        try runSpeakerFilterChecks()
+        try runSidebarProgressChecks()
         let zone = TimeZone(identifier: "Asia/Jerusalem")!
         try check(TranscriptText.clock(start: "2026-07-01T12:00:00+00:00", offset: 30, timeZone: zone) == "15:00:30", "Summer local time")
         try check(TranscriptText.clock(start: "2026-01-01T12:00:00.000000Z", offset: 0, timeZone: zone) == "14:00:00", "Winter/fractional date parsing")
@@ -27,6 +29,9 @@ func run(_ path: String, _ arguments: [String]) throws -> Data {
         try check(TranscriptText.clock(start: "2026-10-24T22:59:50Z", offset: 20, timeZone: zone) == "01:00:10", "Clock changes during daylight saving transition")
         try check(TranscriptText.clock(start: "invalid", offset: 0, timeZone: zone) == "—", "Invalid timestamps must not invent a date")
         let meeting = Meeting(id: "meeting", title: "פגישת צוות", start_time: "2026-07-01T12:00:00Z", end_time: "2026-07-01T12:01:00Z", diarization_status: "done", diarization_error: nil)
+        var annotated = meeting
+        annotated.notes = "Miriam: nucleation\nCdSe"
+        try check(TranscriptText.render(meeting: annotated, segments: []).contains("Recording notes\nMiriam: nucleation\nCdSe"), "Notes included verbatim in export")
         let second = Segment(id: 2, meeting_id: "meeting", start_sec: 30, end_sec: 40, transcript: "שלום עולם", speaker: "Speaker #2")
         let first = Segment(id: 1, meeting_id: "meeting", start_sec: 0, end_sec: 10, transcript: "Hello", speaker: "Speaker #1")
         let text = TranscriptText.render(meeting: meeting, segments: [second, first], timeZone: zone)
@@ -54,6 +59,13 @@ func run(_ path: String, _ arguments: [String]) throws -> Data {
         let namedText = TranscriptText.render(meeting: meeting, segments: [named], timeZone: zone)
         try check(named.displaySpeaker == "דנה" && named.speaker == "Speaker #2", "Display name preserves speaker identity")
         try check(namedText.contains(" · דנה · Edited]") && !namedText.contains("Speaker #2"), "Renamed speaker appears in copied/exported text")
+        var isolated = Segment(id:9,meeting_id:"meeting",start_sec:0,end_sec:1,transcript:"isolatedword",speaker:nil)
+        isolated.suppressed_fragment = 1
+        try check(!TranscriptText.render(meeting:meeting,segments:[isolated]).contains("isolatedword"), "Isolated fragments hidden in export")
+        try check(TranscriptText.render(meeting:meeting,segments:[isolated],includeFragments:true).contains("isolatedword"), "Explicit fragment export retains source")
+        let contextJSON = Data(#"{"documents":[{"id":"doc","filename":"lecture.pdf","state":"extracting","completed":3,"total":165,"error":null,"warning":null}],"terms":["CdSe","תרמודינמי"],"fingerprint":"source"}"#.utf8)
+        let context = try JSONDecoder().decode(LectureContext.self,from:contextJSON)
+        try check(context.documents[0].progressLabel == "Extracting 3 out of 165 pages" && context.terms.count == 2, "Lecture context API and page progress")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -6,7 +6,7 @@ class AudioStorage:
     def __init__(self,db,root):self.db,self.root=db,root
     def summary(self):
         items=[]
-        for meeting in self.db.all('SELECT id,title,end_time,diarization_status FROM meetings ORDER BY start_time DESC'):
+        for meeting in self.db.all('SELECT id,title,end_time,diarization_status,accurate_status FROM meetings ORDER BY start_time DESC'):
             folder=self.root/meeting['id']
             size=0
             if folder.is_dir():
@@ -14,7 +14,7 @@ class AudioStorage:
                     try:
                         if p.is_file():size+=p.stat().st_size
                     except FileNotFoundError:pass
-            protected=not meeting['end_time'] or meeting['diarization_status'] in ('pending','failed') or bool(self.db.all("SELECT 1 FROM chunks WHERE meeting_id=? AND status!='done' LIMIT 1",(meeting['id'],))) or bool(self.db.all("SELECT 1 FROM review_jobs WHERE meeting_id=? AND state IN ('queued','running')",(meeting['id'],)))
+            protected=meeting['accurate_status'] in ('pending','failed') or not meeting['end_time'] or meeting['diarization_status'] in ('pending','failed') or bool(self.db.all("SELECT 1 FROM chunks WHERE meeting_id=? AND status!='done' LIMIT 1",(meeting['id'],))) or bool(self.db.all("SELECT 1 FROM review_jobs WHERE meeting_id=? AND state IN ('queued','running','paused')",(meeting['id'],)))
             items.append(dict(meeting_id=meeting['id'],title=meeting['title'],bytes=size,protected=bool(protected),can_clean=bool(size and not protected)))
         return dict(total_bytes=sum(i['bytes'] for i in items),reclaimable_bytes=sum(i['bytes'] for i in items if i['can_clean']),meetings=items)
     def clean(self,id=None):

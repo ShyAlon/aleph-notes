@@ -27,4 +27,5 @@ for ((attempt=0; attempt<60; attempt++)); do
     sleep 0.25
 done
 if ! $ready; then echo "Backend startup timed out; see backend.log." >&2; exit 1; fi
+python3 scripts/update-build-info.py
 swift run --configuration debug --package-path frontend AlephNotes

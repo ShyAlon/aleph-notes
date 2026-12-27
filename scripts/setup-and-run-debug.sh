@@ -89,6 +89,8 @@ if $speakers; then
     fi
 fi
 
+scripts/setup-ocr.sh
+
 if $setup_only; then echo "Setup complete."; exit 0; fi
 export ALEPH_LOG_LEVEL=DEBUG
 # Setup may have downloaded weights. Runtime still uses local files only.

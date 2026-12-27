@@ -14,4 +14,16 @@ run-dev.sh refuses to start a second backend session, waits for a healthy privat
 
 Run scripts/test-frontend.sh for native checks of local clocks (including DST/midnight), Unicode transcript formatting, chronological output, and ZIP text roundtripping/contents. These checks use synthetic content and never read a real meeting.
 
-setup-review.sh checks the local Ollama service and configured model before pulling anything. Default model gemma3:12b; override ALEPH_REVIEW_MODEL for both setup and backend. It forces a local Ollama host. Manual review is never triggered by setup or recording automatically.
+setup-review.sh checks the local Ollama service and configured model before pulling anything. Default model gemma3:4b; override ALEPH_REVIEW_MODEL for both setup and backend. It forces a local Ollama host. Manual review is never triggered by setup or recording automatically.
+
+`./scripts/audit-process.py` summarizes processing timings, Ollama loading/token throughput, checkpoint reuse, and unfinished operations from the private rotating audit logs. Use `--json` for a machine-readable report, or filter by `--review-id`, `--meeting-id`, or `--session-id`. See [processing audit](../docs/processing-audit.md) for coverage and interpretation.
+
+The development launcher and release packager run `python3 scripts/update-build-info.py` before compiling. The menu bar menu shows **Build N**. The number increments when application/backend/launcher source changes and stays stable for unchanged sources. Release bundles also receive the matching `CFBundleVersion`. When building directly with Swift, run the stamp command first.
+
+`compare-transcription.sh` prepares a retained-audio sample and compares the current recognizer, beam size 5, and ivrit.ai's Hebrew Turbo model. It checkpoints each 30-second chunk, runs models sequentially with two CPU threads, and writes separate timing/memory/accuracy reports without changing app transcripts. See [Hebrew comparison](../docs/transcription-comparison.md) for the prepare/run/score commands, reference checking, and private output files.
+
+`build-material-extractor.sh` builds the local PDFKit/Vision helper only when its source changed. `run-backend.sh` and the app packager call it automatically. No model or Python package download is needed for PDF/PPTX extraction. See `docs/lecture-materials.md` for limits and the retained-audio experiment.
+
+`setup-ocr.sh` checks for an existing Tesseract binary and Hebrew/English traineddata before installing/downloading. Packaging includes the two language files; runtime OCR is local and uses one thread. `test-material-extractor.sh` verifies scanned PDFs, mixed selectable/image PDFs, images and PPTX embedded images retain both languages.
+
+`benchmark-audio-filters.py /path/to/chunk.flac --seconds 120 --repeats 3 --output /tmp/filter-report.json` compares optional preprocessing costs in fresh local processes. It runs no speech model, changes no source audio, and measures filter CPU/wall time and sampled RSS. Use `audit-process.py --meeting-id ID` for live filter and end-to-end transcription spans. See [audio filters](../docs/audio-filters.md) for accuracy A/B testing and measurement limits.

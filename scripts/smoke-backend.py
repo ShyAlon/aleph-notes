@@ -14,8 +14,8 @@ with tempfile.TemporaryDirectory(prefix='aleph-',dir='/tmp') as folder:
             assert c.get('/meetings').json()==[]
             assert socket.stat().st_mode & 0o077 == 0
         subprocess.run([sys.executable,'scripts/setup_checks.py','backend-ready'],env=env,check=True)
-        assert 'service.initialize' in (Path(folder)/'logs'/'backend.log').read_text()
-        assert 'socket.bind' in (Path(folder)/'logs'/'backend.log').read_text()
+        assert 'service.initialize' in (Path(folder)/'logs'/'app.log').read_text()
+        assert 'socket.bind' in (Path(folder)/'logs'/'app.log').read_text()
         print('Unix socket HTTP smoke passed; private socket permissions and startup logging verified')
     finally:
         process.terminate()
